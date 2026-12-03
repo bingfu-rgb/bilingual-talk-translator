@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <rect width="512" height="512" fill="#0f172a"/>
+  <g transform="translate(256 256) scale(0.62) translate(-256 -256)">
+    <circle cx="186" cy="262" r="118" fill="#2563eb"/>
+    <circle cx="326" cy="262" r="118" fill="#0d9488" fill-opacity="0.94"/>
+    <text x="186" y="306" font-family="'Microsoft YaHei','PingFang SC','Noto Sans SC',sans-serif" font-size="120" font-weight="700" text-anchor="middle" fill="#ffffff">中</text>
+    <text x="326" y="306" font-family="'Segoe UI',Arial,sans-serif" font-size="120" font-weight="700" text-anchor="middle" fill="#ffffff">A</text>
+  </g>
+</svg>
