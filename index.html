@@ -5,6 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
 <meta name="theme-color" content="#0f172a" />
 <title>双向对话翻译 · Talk Translator</title>
+<link rel="manifest" href="manifest.webmanifest" />
+<link rel="icon" type="image/svg+xml" href="icon.svg" />
+<link rel="apple-touch-icon" href="icon.svg" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="对话翻译" />
 <style>
   :root{
     --bg:#0f172a; --panel:#111c33; --panel2:#16233f; --line:#243352;
@@ -98,6 +105,8 @@
   .logfilter.open{display:flex;}
   .logfilter input{flex:1 1 140px; background:var(--panel2); border:1px solid var(--line); color:var(--text); border-radius:8px; padding:7px 9px; font-size:13px; min-width:0;}
   .logfilter select{flex:0 1 auto; background:var(--panel2); border:1px solid var(--line); color:var(--text); border-radius:8px; padding:7px 9px; font-size:13px; max-width:52%;}
+  .logfilter input[type=date]{flex:0 0 auto; color-scheme:dark; font-size:13px;}
+  mark{background:var(--warn); color:#0f172a; border-radius:3px; padding:0 2px;}
   .log .row{padding:8px 0; border-bottom:1px solid var(--line);}
   .log .row .rowhead{display:flex; align-items:center; gap:8px;}
   .log .row .who{font-size:11px;color:var(--muted);flex:1 1 auto;}
@@ -107,6 +116,17 @@
   .rowread.playing{background:var(--a);}
   .rowdel{background:none; color:var(--muted); border:1px solid var(--line); border-radius:8px; padding:2px 8px; font-size:12px; cursor:pointer;}
   .rowdel:hover{color:var(--err); border-color:var(--err);}
+  /* 对话气泡视图 */
+  .drow{padding:10px 0; border-bottom:1px solid var(--line);}
+  .dmeta{display:flex; align-items:center; gap:8px; font-size:11px; color:var(--muted); margin-bottom:6px;}
+  .dmeta .spacer{flex:1 1 auto;}
+  .bubbles{display:flex; flex-direction:column; gap:6px;}
+  .dbubble{max-width:86%; padding:8px 11px; border-radius:14px; word-break:break-word; line-height:1.45; position:relative;}
+  .dbubble.left{align-self:flex-start; background:rgba(37,99,235,.16); border:1px solid #2a437a; border-top-left-radius:4px;}
+  .dbubble.right{align-self:flex-end; background:rgba(13,148,136,.16); border:1px solid #1f5a52; border-top-right-radius:4px;}
+  .dbubble .tag{display:block; font-size:10px; color:var(--muted); margin-bottom:2px;}
+  .dbubble.right .txt{color:#bff3e6;}
+  .dbubble.left .txt{color:#dbe7ff;}
 
   .modal{position:fixed; inset:0; background:rgba(0,0,0,.55); display:none; align-items:flex-end; z-index:50;}
   .modal.open{display:flex;}
@@ -141,6 +161,7 @@
       <small>多语种互译 · 选两侧语言，说话或输入<span class="ver" id="verTag"></span></small>
     </div>
     <div style="display:flex;gap:8px;">
+      <button class="iconbtn" id="installBtn" style="display:none;">安装</button>
       <button class="iconbtn" id="faceBtn">面对面</button>
       <button class="iconbtn" id="settingsBtn">设置</button>
     </div>
@@ -196,6 +217,8 @@
     <div class="logfilter" id="logFilter">
       <input type="search" id="searchBox" placeholder="搜索原文/译文…" autocomplete="off" />
       <select id="pairFilter"><option value="">全部语言对</option></select>
+      <input type="date" id="dateFrom" title="起始日期" />
+      <input type="date" id="dateTo" title="结束日期" />
       <button class="mini" id="clearFilterBtn">清除筛选</button>
     </div>
     <div class="log" id="log"></div>
@@ -250,7 +273,7 @@
   "use strict";
   // 版本号 V0.0.1。更新规则：每次更新给最后一段 +1；最后两段各自最大到 999，
   // 某段达到 999 后再 +1 就归零并向左进 1（如 V0.0.999 → V0.1.0；V0.999.999 → V1.0.0）。
-  var APP_VERSION = "V0.0.1";
+  var APP_VERSION = "V0.0.3";
   var LS = "talk_translator_settings_v2";
   var state = {
     langA: "zh-CN", langB: "en-US",
@@ -541,7 +564,23 @@
   }
 
   var lastCount = 0, shownCount = 0;
-  var filterText = "", filterPair = "";
+  var filterText = "", filterPair = "", filterFrom = 0, filterTo = 0;
+
+  // 把文本写入 el，并将其中与 q（小写）匹配的片段高亮为 <mark>
+  function highlightInto(el, text, q){
+    el.textContent = "";
+    if(!q){ el.appendChild(document.createTextNode(text+" ")); return; }
+    var lower = (text||"").toLowerCase(), idx = 0, pos;
+    while((pos = lower.indexOf(q, idx)) >= 0){
+      if(pos > idx) el.appendChild(document.createTextNode(text.slice(idx, pos)));
+      var m = document.createElement("mark"); m.textContent = text.slice(pos, pos+q.length);
+      el.appendChild(m);
+      idx = pos + q.length;
+    }
+    if(idx < text.length) el.appendChild(document.createTextNode(text.slice(idx)));
+    el.appendChild(document.createTextNode(" "));
+  }
+  function isFiltering(){ return !!(filterText || filterPair || filterFrom || filterTo); }
 
   function getTotalCount(){
     if(!db) return 0;
@@ -561,8 +600,7 @@
   }
   function updateHistoryLabel(){
     var open = $("log").classList.contains("open");
-    var filtering = filterText || filterPair;
-    var base = filtering
+    var base = isFiltering()
       ? "对话记录（显示 "+shownCount+" / 共 "+lastCount+" · 最多"+MAXHIST+"）"
       : "对话记录（"+lastCount+" 条 · 最多"+MAXHIST+"）";
     $("logToggle").textContent = (open?"▾":"▸")+" "+base;
@@ -597,6 +635,8 @@
     var ftxt = filterText.toLowerCase();
     var rows = all.filter(function(v){
       if(filterPair && (v[2]+"|"+v[3])!==filterPair) return false;
+      if(filterFrom && v[1]<filterFrom) return false;
+      if(filterTo && v[1]>filterTo) return false;
       if(ftxt){ var s=(v[4]||"").toLowerCase(), t=(v[5]||"").toLowerCase(); if(s.indexOf(ftxt)<0 && t.indexOf(ftxt)<0) return false; }
       return true;
     });
@@ -611,14 +651,24 @@
     }
     rows.forEach(function(v){
       var id=v[0], ts=v[1], fc=v[2], tc=v[3], src=v[4], tr=v[5];
-      var row=document.createElement("div"); row.className="row"; row.dataset.id=id;
-      var head=document.createElement("div"); head.className="rowhead";
-      var who=document.createElement("div"); who.className="who"; who.textContent=labelOf(fc)+" → "+labelOf(tc)+" · "+new Date(ts).toLocaleString();
-      var del=document.createElement("button"); del.type="button"; del.className="rowdel"; del.textContent="✕ 删除"; del.title="删除这条记录"; del.dataset.id=id;
-      head.appendChild(who); head.appendChild(del);
-      var t=document.createElement("div"); t.className="t"; t.textContent=src+" "; t.appendChild(makeReadBtn(src, fc, "朗读原文"));
-      var tre=document.createElement("div"); tre.className="tr"; tre.textContent=tr+" "; tre.appendChild(makeReadBtn(tr, tc, "朗读译文"));
-      row.appendChild(head); row.appendChild(t); row.appendChild(tre);
+      var row=document.createElement("div"); row.className="drow"; row.dataset.id=id;
+      var meta=document.createElement("div"); meta.className="dmeta";
+      var who=document.createElement("span"); who.textContent=labelOf(fc)+" → "+labelOf(tc);
+      var sp=document.createElement("span"); sp.className="spacer";
+      var tm=document.createElement("span"); tm.textContent=new Date(ts).toLocaleString();
+      var del=document.createElement("button"); del.type="button"; del.className="rowdel"; del.textContent="✕"; del.title="删除这条记录"; del.dataset.id=id;
+      meta.appendChild(who); meta.appendChild(sp); meta.appendChild(tm); meta.appendChild(del);
+      var bubs=document.createElement("div"); bubs.className="bubbles";
+      var bl=document.createElement("div"); bl.className="dbubble left";
+      var blt=document.createElement("span"); blt.className="tag"; blt.textContent="说 · "+labelOf(fc);
+      var blx=document.createElement("div"); blx.className="txt"; highlightInto(blx, src, ftxt); blx.appendChild(makeReadBtn(src, fc, "朗读原文"));
+      bl.appendChild(blt); bl.appendChild(blx);
+      var br=document.createElement("div"); br.className="dbubble right";
+      var brt=document.createElement("span"); brt.className="tag"; brt.textContent="听 · "+labelOf(tc);
+      var brx=document.createElement("div"); brx.className="txt"; highlightInto(brx, tr, ftxt); brx.appendChild(makeReadBtn(tr, tc, "朗读译文"));
+      br.appendChild(brt); br.appendChild(brx);
+      bubs.appendChild(bl); bubs.appendChild(br);
+      row.appendChild(meta); row.appendChild(bubs);
       log.appendChild(row);
     });
     updateHistoryLabel();
@@ -689,19 +739,28 @@
     var rows = parseCsv(text);
     if(!rows.length){ setStatus("文件为空","warn"); return; }
     var start = (isNaN(parseInt(rows[0][0],10)) ? 1 : 0);
-    var added = 0;
+    var added = 0, skipped = 0;
+    // 去重键：库中已有的 from|to|source|translation；同时记录本次文件内已出现的键
+    var seen = {};
+    try{
+      var ex = db.exec("SELECT from_code,to_code,source,translation FROM messages;");
+      ((ex && ex[0] && ex[0].values) || []).forEach(function(v){ seen[v[0]+"|"+v[1]+"|"+v[2]+"|"+v[3]] = 1; });
+    }catch(e){}
     for(var r=start; r<rows.length; r++){
       var v = rows[r]; if(!v || v.length<5) continue;
       var ts = parseInt(v[0],10); if(isNaN(ts)) ts = Date.now();
       var fc = (v[2]||"").trim(), tc = (v[3]||"").trim(), src = v[4]||"", tr = v[5]||"";
       if(!fc && !tc && !src && !tr) continue;
+      var key = fc+"|"+tc+"|"+src+"|"+tr;
+      if(seen[key]){ skipped++; continue; }
+      seen[key] = 1;
       db.run("INSERT INTO messages(ts,from_code,to_code,source,translation) VALUES(?,?,?,?,?);", [ts,fc,tc,src,tr]);
       added++;
     }
     db.run("DELETE FROM messages WHERE id NOT IN (SELECT id FROM messages ORDER BY ts DESC, id DESC LIMIT "+MAXHIST+");");
     idbPut(db.export()).catch(function(){});
     renderHistory();
-    setStatus(added?("已导入 "+added+" 条（来自 "+name+"）"):"没有可导入的记录","ok");
+    setStatus(added?("已导入 "+added+" 条"+(skipped?("（跳过重复 "+skipped+" 条）"):"")+"（来自 "+name+"）"):(skipped?("全部为重复记录，未导入（跳过 "+skipped+" 条）"):"没有可导入的记录"),"ok");
   }
 
   // 历史区点击委托：朗读(原文/译文) 与 删除单条
@@ -805,11 +864,15 @@
     rd.onerror=function(){ setStatus("读取文件失败","warn"); };
     rd.readAsText(f,"utf-8");
   });
-  // 搜索 / 语言对筛选
+  // 搜索 / 语言对 / 日期范围筛选
   $("searchBox").addEventListener("input", function(){ filterText=this.value; renderHistory(); });
   $("pairFilter").addEventListener("change", function(){ filterPair=this.value; renderHistory(); });
+  $("dateFrom").addEventListener("change", function(){ filterFrom = this.value ? new Date(this.value+"T00:00:00").getTime() : 0; renderHistory(); });
+  $("dateTo").addEventListener("change", function(){ filterTo = this.value ? new Date(this.value+"T23:59:59.999").getTime() : 0; renderHistory(); });
   $("clearFilterBtn").addEventListener("click", function(){
-    filterText=""; filterPair=""; $("searchBox").value=""; $("pairFilter").value=""; renderHistory();
+    filterText=""; filterPair=""; filterFrom=0; filterTo=0;
+    $("searchBox").value=""; $("pairFilter").value=""; $("dateFrom").value=""; $("dateTo").value="";
+    renderHistory();
   });
 
   /* ---------- 设置面板 ---------- */
@@ -855,6 +918,35 @@
       setStatus(ok?"准备就绪：点麦克风说话，或直接输入文字":"准备就绪（历史持久化不可用）","ok");
     }
   })();
+
+  /* ---------- PWA：Service Worker 注册 + 安装 ---------- */
+  try{
+    if("serviceWorker" in navigator){
+      var swUrl = new URL("sw.js", document.baseURI).href;
+      var swScope = new URL("./", document.baseURI).pathname;
+      window.addEventListener("load", function(){
+        navigator.serviceWorker.register(swUrl, {scope: swScope}).catch(function(err){
+          setStatus("离线缓存不可用："+err.message, "warn");
+        });
+      });
+    }
+  }catch(e){}
+  var deferredPrompt = null;
+  var installBtn = $("installBtn");
+  window.addEventListener("beforeinstallprompt", function(e){
+    e.preventDefault(); deferredPrompt = e;
+    if(installBtn) installBtn.style.display = "";
+  });
+  if(installBtn) installBtn.addEventListener("click", function(){
+    if(!deferredPrompt){ setStatus("当前浏览器不支持一键安装，或已安装", "warn"); return; }
+    deferredPrompt.prompt();
+    if(deferredPrompt.userChoice){ deferredPrompt.userChoice.catch(function(){}); }
+    deferredPrompt = null; this.style.display = "none";
+  });
+  window.addEventListener("appinstalled", function(){
+    if(installBtn) installBtn.style.display = "none";
+    setStatus("已安装到主屏幕","ok");
+  });
 })();
 </script>
 </body>
