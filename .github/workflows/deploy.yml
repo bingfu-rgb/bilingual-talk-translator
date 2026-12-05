@@ -1,0 +1,49 @@
+name: Build & Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'src/**'
+      - 'build.mjs'
+      - 'bump.mjs'
+      - 'version.json'
+      - 'package.json'
+      - '.github/workflows/deploy.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install optional minifier (safe to fail)
+        run: npm install --no-save esbuild@0.21.5 || echo "esbuild unavailable, building raw"
+
+      - name: Build
+        run: node build.mjs
+
+      - name: Sync dist into repo root for branch-deploy
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          cp -f dist/index.html dist/style.css dist/app.js dist/sw.js \
+                dist/manifest.webmanifest dist/version.json dist/icon.svg dist/icon-maskable.svg . 2>/dev/null || true
+          cp -f dist/.nojekyll . 2>/dev/null || true
+          git add index.html style.css app.js sw.js manifest.webmanifest version.json icon.svg icon-maskable.svg .nojekyll 2>/dev/null || true
+          if ! git diff --staged --quiet; then
+            git commit -m "chore: rebuild from src [skip ci]"
+            git push
+          else
+            echo "root already up to date; nothing to commit"
+          fi
