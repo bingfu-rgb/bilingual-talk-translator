@@ -1,0 +1,13 @@
+{
+  "name": "talk-translator",
+  "version": "0.0.4",
+  "private": true,
+  "description": "双向对话翻译 PWA（纯静态）。源码在 src/，构建输出到 dist/，版本号唯一来源为 src/version.json。",
+  "scripts": {
+    "build": "node build.mjs",
+    "bump": "node bump.mjs",
+    "bump:patch": "node bump.mjs patch",
+    "bump:minor": "node bump.mjs minor"
+  },
+  "devDependencies": {}
+}
