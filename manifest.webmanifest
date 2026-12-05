@@ -1,7 +1,7 @@
 {
   "name": "双向对话翻译 · Talk Translator",
   "short_name": "对话翻译",
-  "description": "13 语种实时双向对话翻译，支持语音输入、本地朗读与离线历史",
+  "description": "13 语种实时双向对话翻译，支持语音输入、离线朗读与本地历史",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
