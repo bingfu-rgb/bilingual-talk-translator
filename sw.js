@@ -1,7 +1,7 @@
 // Service Worker — 双向对话翻译 · Talk Translator
 // 策略：导航页 network-first + 离线兜底 index.html；静态资源/CDN cache-first；翻译 API 直连不缓存。
-// 缓存版本 v0.0.4 由构建脚本从 version.json 注入。
-var VERSION = "v0.0.4";
+// 缓存版本 v0.0.5 由构建脚本从 version.json 注入。
+var VERSION = "v0.0.5";
 var CORE = "tt-core-" + VERSION;
 var RUNTIME = "tt-runtime-" + VERSION;
 var CORE_ASSETS = ["./", "index.html", "style.css", "app.js", "manifest.webmanifest", "version.json", "icon.svg", "icon-maskable.svg"];
