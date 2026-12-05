@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<meta name="theme-color" content="#0f172a" />
+<title>双向对话翻译 · Talk Translator</title>
+<link rel="manifest" href="manifest.webmanifest" />
+<link rel="icon" type="image/svg+xml" href="icon.svg" />
+<link rel="apple-touch-icon" href="icon.svg" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="对话翻译" />
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header>
+    <div class="title">双向对话翻译
+      <small>多语种互译 · 选两侧语言，说话或输入<span class="ver" id="verTag"></span></small>
+    </div>
+    <div style="display:flex;gap:8px;">
+      <button class="iconbtn" id="installBtn" style="display:none;">安装</button>
+      <button class="iconbtn" id="faceBtn">面对面</button>
+      <button class="iconbtn" id="settingsBtn">设置</button>
+    </div>
+  </header>
+
+  <div class="statusbar"><span class="dot" id="statusDot"></span><span id="statusText">准备就绪</span></div>
+
+  <main>
+    <!-- A 侧：上方 -->
+    <section class="side top" data-side="A">
+      <div class="langrow">
+        <select class="lang langSel" id="langSelA"></select>
+        <button class="iconbtn swapbtn" id="swapAB" style="font-size:12px;">⇅ 交换语言</button>
+      </div>
+      <div class="src empty" id="srcA">中文 → English</div>
+      <div class="dst empty" id="dstA">A 侧译文将显示在这里</div>
+      <div class="controls">
+        <button class="btn mic" id="micA" title="按住说话">🎤</button>
+        <div class="typebox">
+          <input class="txt" id="inA" placeholder="也可以直接输入文字…" autocomplete="off" />
+          <button class="btn send" data-send="A">译</button>
+        </div>
+        <button class="btn read" id="readA" title="朗读译文">🔊</button>
+      </div>
+    </section>
+
+    <!-- B 侧：下方 -->
+    <section class="side bottom" data-side="B">
+      <div class="langrow">
+        <select class="lang langSel" id="langSelB"></select>
+      </div>
+      <div class="src empty" id="srcB">English → 中文</div>
+      <div class="dst empty" id="dstB">B 侧译文将显示在这里</div>
+      <div class="controls">
+        <button class="btn mic" id="micB" title="Hold to speak">🎤</button>
+        <div class="typebox">
+          <input class="txt" id="inB" placeholder="Type here…" autocomplete="off" />
+          <button class="btn send" data-send="B">译</button>
+        </div>
+        <button class="btn read" id="readB" title="Read aloud">🔊</button>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="logbar">
+      <button class="logtoggle" id="logToggle">▸ 对话记录（0 条 · 最多1000）</button>
+      <button class="mini" id="exportBtn">导出TXT</button>
+      <button class="mini" id="exportCsvBtn">导出CSV</button>
+      <button class="mini" id="importBtn">导入CSV</button>
+      <input type="file" id="importFile" accept=".csv,.txt,text/csv" style="display:none;">
+    </div>
+    <div class="logfilter" id="logFilter">
+      <input type="search" id="searchBox" placeholder="搜索原文/译文…" autocomplete="off" />
+      <select id="pairFilter"><option value="">全部语言对</option></select>
+      <input type="date" id="dateFrom" title="起始日期" />
+      <input type="date" id="dateTo" title="结束日期" />
+      <button class="mini" id="clearFilterBtn">清除筛选</button>
+    </div>
+    <div class="log" id="log"></div>
+  </footer>
+
+  <!-- 设置 -->
+  <div class="modal" id="settings">
+    <div class="sheet">
+      <button class="close" id="settingsClose">关闭</button>
+      <h3>设置</h3>
+      <p class="note">在华为（无谷歌服务）手机上，浏览器语音识别常不可用，会自动提示；届时请改用输入框打字翻译。翻译引擎可先用免费接口，若你有密钥可填入更稳定。</p>
+
+      <p class="note">语言请直接点上方两侧的彩色下拉框选择，任意两种语言可互译；点 "⇅ 交换语言" 可互换。</p>
+
+      <div class="field">
+        <label>翻译引擎</label>
+        <select id="setEngine">
+          <option value="azure">Azure 翻译（推荐，支持全部语种，需密钥）</option>
+          <option value="mymemory">免费接口 MyMemory（无需密钥，仅中英可靠）</option>
+        </select>
+      </div>
+      <div class="field" id="azureFields" style="display:none;">
+        <label>Azure 密钥 (Subscription Key)</label>
+        <input id="setAzureKey" placeholder="粘贴你的 Azure Translator Key" />
+        <div style="height:8px"></div>
+        <label>Azure 区域 (Region)，全球资源可填 global</label>
+        <input id="setAzureRegion" placeholder="例如 eastasia / global" />
+        <div style="height:8px"></div>
+        <label>接口地址（一般不用改）</label>
+        <input id="setAzureEndpoint" placeholder="https://api.cognitive.microsofttranslator.com" />
+        <p class="note">在微软 Azure 搜索创建 “Translator / 翻译资源” 即可拿到 Key 和区域；免费 F0 层每月约 200 万字符。</p>
+      </div>
+
+      <div class="field">
+        <label>朗读译文（语音合成）</label>
+        <select id="setSpeak">
+          <option value="on">开启</option>
+          <option value="off">关闭</option>
+        </select>
+      </div>
+
+      <div class="rowflex">
+        <button class="btn" id="saveSettings" style="background:var(--a);">保存</button>
+        <button class="btn" id="clearLog" style="background:#334155;">清空记录</button>
+      </div>
+    </div>
+  </div>
+
+<script src="https://cdn.jsdelivr.net/npm/sql.js@1.8.0/dist/sql-wasm.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
