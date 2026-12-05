@@ -32,12 +32,17 @@ node bump.mjs         # 版本号 +1（写回 src/version.json）
 `version.json` 的 `x.y.z`：每次发版 `z + 1`，`z` 到 999 再 +1 归零并 `y + 1`；`y` 同理进位到 `x`。
 页面显示的 `V0.0.4` 由 `build.mjs` 在构建时写入 `app.js`，无需再手改字符串。
 
-## 部署（两条独立通道）
-1) GitHub Pages — 仓库 `bingfu-rgb/bilingual-talk-translator`，Pages 仍用 **Deploy from a branch: `main` / (root)**。
-   以后只要把 `src/` 的改动（及 version.json）提交到 `main`，GitHub Actions 会自动 `build` 并把产物
-   （index.html / style.css / app.js / sw.js / version.json 等）提交回**仓库根目录**，Pages 随即更新。
-   根目录里那些文件是“构建产物”，由 CI 维护，不必手动编辑。
-2) QW Pages — 直接把 `dist/` 目录发布即可（静态）。
+## 部署（主部署与镜像）
+**主部署：QW Pages** — https://yq42qcav.qwenwork.host/ （正式地址。日常使用与发版均以这里为准，每次发版第一时间发布。）
+
+**镜像：GitHub Pages** — https://bingfu-rgb.github.io/bilingual-talk-translator/ （仓库 `bingfu-rgb/bilingual-talk-translator`，仅作为备份镜像，**只在发版时同步**，短时间与主部署不同步属正常。）
+
+标准发版流程：
+1. 改 `src/`（或 `src/version.json`）→ `node bump.mjs` → `node build.mjs`
+2. 推送源码到 GitHub `main` → CI 自动构建并把产物提交回根目录 → Pages 更新
+3. 把 `dist/` 发布到 QW Pages（主部署上线）
+
+> 一致性约定：功能更新必须先落主部署（QW Pages）；镜像允许滞后。用户数据（SQLite 历史）保存在各设备浏览器本地，不跨设备同步——见应用“设置”里的多设备提示。
 
 ## 提醒（环境限制，与代码无关）
 - 华为（无谷歌服务）机型 Web Speech 语音识别基本不可用 → 用输入框打字翻译。
