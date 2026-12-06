@@ -64,13 +64,44 @@
     $("srcB").classList.add("empty");
   }
 
-  /* ---------- 翻译 ---------- */
+  /* ---------- 翻译（引擎路由 + 降级链路 + 限流退避） ---------- */
+  var AZURE_DEFAULT_EP = "https://api.cognitive.microsofttranslator.com";
+  function sleep(ms){ return new Promise(function(r){ setTimeout(r, ms); }); }
+  function baseOf(code){ return (code||"").toLowerCase().slice(0,2); }
+  // 免费接口 MyMemory 仅中英（zh/en）之间可靠；其它语向需 Azure 才有质量保证
+  function reliablePair(from, to){
+    var a=baseOf(from), b=baseOf(to);
+    return (a==="zh"||a==="en") && (b==="zh"||b==="en");
+  }
+  function azureUsable(){ return !!(state.azureKey && state.engine==="azure"); }
+
+  // 返回 { text, engine, warn }；warn 非空表示发生了降级或需要提醒用户
   async function translate(text, from, to){
-    if(!text.trim()) return "";
-    if(state.engine==="azure" && state.azureKey){
-      return await translateAzure(text, from, to);
+    if(!text.trim()) return { text:"", engine:"none", warn:"" };
+    if(azureUsable()){
+      try{
+        var out = await translateAzure(text, from, to);
+        return { text: out, engine: "Azure", warn: "" };
+      }catch(e){
+        var reason = (e && e.message) ? e.message : "错误";
+        // Azure 抖动/失败 → 降级到 MyMemory 兜底
+        try{
+          var mm = await translateMyMemory(text, from, to);
+          var w = "Azure 暂不可用（"+reason+"），已降级到免费接口";
+          if(!reliablePair(from, to)) w += "；该语向免费接口质量有限，建议检查 Azure 密钥/区域";
+          return { text: mm, engine: "Azure→MyMemory", warn: w };
+        }catch(e2){
+          throw new Error("Azure 失败（"+reason+"）且免费接口也失败（"+((e2&&e2.message)||"错误")+"）");
+        }
+      }
     }
-    return await translateMyMemory(text, from, to);
+    // 无可用 Azure：用免费接口；非中英语向时给出质量提醒
+    var out2 = await translateMyMemory(text, from, to);
+    var warn = "";
+    if(!reliablePair(from, to)){
+      warn = "该语向建议启用 Azure（免费接口仅中英可靠），当前结果仅供参考";
+    }
+    return { text: out2, engine: "MyMemory", warn: warn };
   }
 
   async function translateMyMemory(text, from, to){
@@ -92,8 +123,9 @@
     if(code==="pt-BR") return "pt";
     return (code||"").split("-")[0];
   }
-  async function translateAzure(text, from, to){
-    var ep = (state.azureEndpoint||"https://api.cognitive.microsofttranslator.com").replace(/\/+$/,"");
+  // 单次 Azure 请求（可指定端点覆盖，用于容错回退）
+  async function translateAzureOnce(text, from, to, epOverride){
+    var ep = (epOverride || state.azureEndpoint || AZURE_DEFAULT_EP).replace(/\/+$/,"");
     var url = ep + "/translate?api-version=3.0&to=" + encodeURIComponent(azCode(to));
     if(azCode(from)) url += "&from=" + encodeURIComponent(azCode(from));
     var headers = {
@@ -101,12 +133,57 @@
       "Content-Type": "application/json"
     };
     if(state.azureRegion) headers["Ocp-Apim-Subscription-Region"] = state.azureRegion;
-    var r = await fetch(url, { method:"POST", headers:headers, body: JSON.stringify([{ Text:text }]) });
-    if(!r.ok){ var t=await r.text(); throw new Error("HTTP "+r.status+" "+(t||"").slice(0,120)); }
+    var r;
+    try{
+      r = await fetch(url, { method:"POST", headers:headers, body: JSON.stringify([{ Text:text }]) });
+    }catch(netErr){
+      var er = new Error("网络错误("+netErr.message+")"); er.network = true; throw er;
+    }
+    if(!r.ok){
+      var t = "";
+      try{ t = await r.text(); }catch(_){}
+      var err = new Error("HTTP "+r.status+" "+(t||"").slice(0,120));
+      err.status = r.status;
+      err.retryAfter = 0;
+      try{ err.retryAfter = parseFloat(r.headers.get("Retry-After")||"") || 0; }catch(_){}
+      throw err;
+    }
     var j = await r.json();
     var out = j && j[0] && j[0].translations && j[0].translations[0] && j[0].translations[0].text;
     if(!out) throw new Error("无译文");
     return out;
+  }
+  // Azure 调用：限流(429)/5xx/网络错误自动退避重试；自定义端点网络失败时回退默认端点
+  async function translateAzure(text, from, to){
+    var max = 3;
+    var usingCustom = !!(state.azureEndpoint && state.azureEndpoint !== AZURE_DEFAULT_EP);
+    for(var attempt=1; attempt<=max; attempt++){
+      try{
+        return await translateAzureOnce(text, from, to);
+      }catch(e){
+        if(e.status===429 && attempt<max){
+          var ra = (e.retryAfter>0 ? e.retryAfter*1000 : 1000);
+          if(ra>3000) ra=3000;
+          setStatus("Azure 限流，稍候 "+Math.round(ra/1000)+"s 后重试 "+attempt+"/"+max+" …","warn");
+          await sleep(ra); continue;
+        }
+        if((e.status>=500 && e.status<=599) && attempt<max){
+          await sleep(600*attempt); continue;
+        }
+        if(e.network){
+          if(usingCustom && attempt===1){
+            try{ return await translateAzureOnce(text, from, to, AZURE_DEFAULT_EP); }
+            catch(e2){ if(e2.status===429 && attempt<max){ await sleep(1000); continue; } throw e2; }
+          }
+          if(attempt<max){ await sleep(600*attempt); continue; }
+        }
+        if(e.status===401 || e.status===403 || e.status===404){
+          throw new Error("Azure 鉴权/区域有误(HTTP "+e.status+")，请检查密钥与区域");
+        }
+        throw e;
+      }
+    }
+    throw new Error("Azure 多次重试仍失败");
   }
 
   /* ---------- 语音合成 ---------- */
@@ -217,7 +294,8 @@
     dstEl.classList.add("empty"); dstEl.textContent = "翻译中…";
     setStatus("翻译中："+labelOf(from)+" → "+labelOf(to), "live");
     try{
-      var out = await translate(sourceText, from, to);
+      var res = await translate(sourceText, from, to);
+      var out = res.text;
       // 同侧显示译文（自己看得到自己说了什么+译文）
       dstEl.classList.remove("empty"); dstEl.textContent = out;
       // 对方侧大字显示译文
@@ -226,10 +304,11 @@
       dstEl.dataset.lang = to; oppDst.dataset.lang = to;
       saveMessage(from, to, sourceText, out);
       if(state.speak) speak(out, to);
-      setStatus("已完成，可点 🔊 重听译文", "ok");
+      if(res.warn){ setStatus(res.warn, "warn"); }
+      else{ setStatus("已完成（"+res.engine+"），可点 🔊 重听译文", "ok"); }
     }catch(e){
       dstEl.textContent = "翻译失败："+e.message;
-      setStatus("翻译失败，请重试或换引擎", "err");
+      setStatus("翻译失败："+e.message, "err");
     }
   }
 
