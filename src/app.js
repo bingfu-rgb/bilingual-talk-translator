@@ -211,9 +211,34 @@
     return localFull[0] || localBase[0] || localAny[0] || anyBase[0] || list[0] || null;
   }
   function clearKeepalive(){ if(keepaliveTimer){ clearInterval(keepaliveTimer); keepaliveTimer=null; } }
+
+  /* 朗读接龙：开启后新的朗读排队连读，而不是打断上一句 */
+  var readQueue = [];
+  var speakingNow = false;
+  var chain = false;
+  function drainQueue(){
+    if(readQueue.length){
+      var n = readQueue.shift();
+      setTimeout(function(){ realSpeak(n.text, n.lang); }, 120);
+      return true;
+    }
+    return false;
+  }
+  function setChain(on){
+    chain = !!on; state.chain = chain; saveState();
+    var b = $("chainBtn");
+    if(b){ b.style.background = chain ? "var(--b)" : "var(--chip)"; b.textContent = chain ? "接龙中" : "接龙"; }
+    var s = $("setChain"); if(s) s.value = chain ? "on" : "off";
+    if(!chain){ readQueue = []; }
+  }
   function speak(text, langCode){
     if(!("speechSynthesis" in window)){ setStatus("此浏览器不支持语音合成","warn"); return false; }
     if(!text) return false;
+    if(!chain){ readQueue = []; return realSpeak(text, langCode); }   // 普通模式：打断旧的
+    if(speakingNow){ readQueue.push({text:text, lang:langCode}); setStatus("接龙朗读：已排队 "+readQueue.length+" 条","live"); return true; }
+    return realSpeak(text, langCode);
+  }
+  function realSpeak(text, langCode){
     var synth = window.speechSynthesis;
     // 先解除"卡住/静音"状态：cancel + resume
     clearKeepalive();
@@ -222,21 +247,23 @@
     function go(){
       loadVoices();
       if(!cachedVoices.length){ setStatus("正在加载语音列表…请过一秒再点一次 🔊","warn"); return; }
+      speakingNow = true;
       var v = pickVoice(ttsLang(langCode));
       var u = new SpeechSynthesisUtterance(text);
       if(v){ u.voice = v; u.lang = v.lang || ttsLang(langCode); }
       else { u.lang = ttsLang(langCode); }
       u.rate = 1.0; u.pitch = 1.0; u.volume = 1.0;
-      u.onstart = function(){ setStatus("正在朗读…（"+(u.voice?u.voice.name:"默认")+"）","live"); };
-      u.onend   = function(){ clearKeepalive(); setStatus("朗读结束，可点 🔊 重听","ok"); };
+      u.onstart = function(){ setStatus("正在朗读…（"+(u.voice?u.voice.name:"默认")+"）"+(readQueue.length?("（队列还有 "+readQueue.length+"）"):""),"live"); };
+      u.onend   = function(){ clearKeepalive(); speakingNow=false; if(chain && drainQueue()) return; setStatus("朗读结束，可点 🔊 重听","ok"); };
       u.onerror = function(e){
-        clearKeepalive();
+        clearKeepalive(); speakingNow=false;
         var err = e && e.error;
-        if(err==="interrupted"){ /* 正常被新一轮朗读打断 */ return; }
-        if(err==="not-allowed"){ setStatus("浏览器拦截自动发声，请点 🔊 手动朗读","warn"); return; }
+        if(err==="interrupted"){ if(chain) drainQueue(); return; }
+        if(err==="not-allowed"){ setStatus("浏览器拦截自动发声，请点 🔊 手动朗读","warn"); if(chain) drainQueue(); return; }
         setStatus("朗读出错("+err+")，语音："+(u.voice?u.voice.name:"默认"),"warn");
+        if(chain) drainQueue();
       };
-      try{ synth.speak(u); }catch(err){ setStatus("朗读启动失败："+err.message,"warn"); return; }
+      try{ synth.speak(u); }catch(err){ speakingNow=false; setStatus("朗读启动失败："+err.message,"warn"); if(chain) drainQueue(); return; }
       // 续播保护：防 15s 截断，也用于解除 pause 卡死
       clearKeepalive();
       keepaliveTimer = setInterval(function(){
@@ -358,7 +385,7 @@
       db.run("DELETE FROM messages WHERE id NOT IN (SELECT id FROM messages ORDER BY ts DESC, id DESC LIMIT "+MAXHIST+");");
       var data = db.export();
       idbPut(data).catch(function(){});
-      renderHistory();
+      resetPage(); renderHistory();
     }catch(e){ setStatus("保存记录失败："+e.message,"warn"); }
   }
 
@@ -372,6 +399,10 @@
 
   var lastCount = 0, shownCount = 0;
   var filterText = "", filterPair = "", filterFrom = 0, filterTo = 0;
+  // 历史分页：一次只渲染 renderLimit 条 DOM，点“加载更多”再增加，避免移动端一次渲染上千条卡顿
+  var PAGE = 50;
+  var renderLimit = PAGE;
+  function resetPage(){ renderLimit = PAGE; }
 
   // 把文本写入 el，并将其中与 q（小写）匹配的片段高亮为 <mark>
   function highlightInto(el, text, q){
@@ -456,7 +487,8 @@
       ew.textContent = (total>0) ? "无匹配记录" : "暂无对话记录";
       empty.appendChild(ew); log.appendChild(empty); return;
     }
-    rows.forEach(function(v){
+    var shown = rows.slice(0, renderLimit);
+    shown.forEach(function(v){
       var id=v[0], ts=v[1], fc=v[2], tc=v[3], src=v[4], tr=v[5];
       var row=document.createElement("div"); row.className="drow"; row.dataset.id=id;
       var meta=document.createElement("div"); meta.className="dmeta";
@@ -478,6 +510,13 @@
       row.appendChild(meta); row.appendChild(bubs);
       log.appendChild(row);
     });
+    if(rows.length > renderLimit){
+      var more=document.createElement("div"); more.className="row"; more.style.textAlign="center"; more.style.paddingTop="10px";
+      var mb=document.createElement("button"); mb.type="button"; mb.className="mini"; mb.id="loadMoreBtn";
+      mb.textContent="加载更多（已显示 "+shown.length+" / "+rows.length+"，剩余 "+(rows.length-shown.length)+"）";
+      mb.addEventListener("click", function(){ renderLimit += PAGE; renderHistory(); });
+      more.appendChild(mb); log.appendChild(more);
+    }
     updateHistoryLabel();
   }
 
@@ -671,15 +710,15 @@
     rd.onerror=function(){ setStatus("读取文件失败","warn"); };
     rd.readAsText(f,"utf-8");
   });
-  // 搜索 / 语言对 / 日期范围筛选
-  $("searchBox").addEventListener("input", function(){ filterText=this.value; renderHistory(); });
-  $("pairFilter").addEventListener("change", function(){ filterPair=this.value; renderHistory(); });
-  $("dateFrom").addEventListener("change", function(){ filterFrom = this.value ? new Date(this.value+"T00:00:00").getTime() : 0; renderHistory(); });
-  $("dateTo").addEventListener("change", function(){ filterTo = this.value ? new Date(this.value+"T23:59:59.999").getTime() : 0; renderHistory(); });
+  // 搜索 / 语言对 / 日期范围筛选（变更时重置分页）
+  $("searchBox").addEventListener("input", function(){ filterText=this.value; resetPage(); renderHistory(); });
+  $("pairFilter").addEventListener("change", function(){ filterPair=this.value; resetPage(); renderHistory(); });
+  $("dateFrom").addEventListener("change", function(){ filterFrom = this.value ? new Date(this.value+"T00:00:00").getTime() : 0; resetPage(); renderHistory(); });
+  $("dateTo").addEventListener("change", function(){ filterTo = this.value ? new Date(this.value+"T23:59:59.999").getTime() : 0; resetPage(); renderHistory(); });
   $("clearFilterBtn").addEventListener("click", function(){
     filterText=""; filterPair=""; filterFrom=0; filterTo=0;
     $("searchBox").value=""; $("pairFilter").value=""; $("dateFrom").value=""; $("dateTo").value="";
-    renderHistory();
+    resetPage(); renderHistory();
   });
 
   /* ---------- 设置面板 ---------- */
@@ -688,6 +727,7 @@
     $("setEngine").value=state.engine; $("setAzureKey").value=state.azureKey;
     $("setAzureRegion").value=state.azureRegion; $("setAzureEndpoint").value=state.azureEndpoint;
     $("setSpeak").value=state.speak?"on":"off";
+    var sc=$("setChain"); if(sc) sc.value = chain ? "on" : "off";
     $("azureFields").style.display = state.engine==="azure"?"block":"none";
     modal.classList.add("open");
   }
@@ -700,10 +740,32 @@
     state.azureRegion=$("setAzureRegion").value.trim();
     state.azureEndpoint=$("setAzureEndpoint").value.trim() || "https://api.cognitive.microsofttranslator.com";
     state.speak=$("setSpeak").value==="on";
+    var scv=$("setChain"); if(scv) setChain(scv.value==="on");
     try{ localStorage.setItem(LS, JSON.stringify(state)); }catch(e){}
     refreshLangs(); modal.classList.remove("open"); setStatus("设置已保存","ok");
   });
-  $("clearLog").addEventListener("click", function(){ clearMessages(); setStatus("已清空对话记录","ok"); });
+  $("clearLog").addEventListener("click", function(){ clearMessages(); resetPage(); setStatus("已清空对话记录","ok"); });
+
+  /* ---------- 接龙按钮 + 键盘快捷键 ---------- */
+  var chainBtn = $("chainBtn");
+  if(chainBtn) chainBtn.addEventListener("click", function(){ setChain(!chain); setStatus(chain?"接龙朗读：已开启（连读不打断）":"接龙朗读：已关闭", "ok"); });
+  var SHORTCUTS = "快捷键：Alt+A 上侧录音，Alt+B 下侧录音，Alt+S 交换语言，Alt+F 面对面，Alt+R 接龙朗读，Alt+C 朗读当前A译文，Alt+V 朗读当前B译文，Alt+L 聚焦输入，F1 帮助，输入框 Enter 翻译";
+  document.addEventListener("keydown", function(e){
+    var tgt = e.target;
+    var typing = tgt && (tgt.tagName==="INPUT" || tgt.tagName==="TEXTAREA" || tgt.tagName==="SELECT");
+    if(e.key==="F1"){ e.preventDefault(); setStatus(SHORTCUTS, "live"); return; }
+    if(!e.altKey) return;
+    var k = (e.key||"").toLowerCase();
+    // Alt 组合不会往输入框打字，允许在聚焦输入框时使用
+    if(k==="a"){ e.preventDefault(); $("micA").click(); }
+    else if(k==="b"){ e.preventDefault(); $("micB").click(); }
+    else if(k==="s"){ e.preventDefault(); swapLangs(); setStatus("已交换语言","ok"); }
+    else if(k==="f"){ e.preventDefault(); $("faceBtn").click(); }
+    else if(k==="r"){ e.preventDefault(); setChain(!chain); setStatus(chain?"接龙朗读：已开启":"接龙朗读：已关闭","ok"); }
+    else if(k==="c"){ e.preventDefault(); $("readA").click(); }
+    else if(k==="v"){ e.preventDefault(); $("readB").click(); }
+    else if(k==="l"){ e.preventDefault(); $("inA").focus(); }
+  });
 
   // 预加载语音：列表常异步到达，监听 onvoiceschanged 并在首次触摸时再取一次
   if("speechSynthesis" in window){
@@ -716,6 +778,7 @@
   // 初始化：异步加载 SQLite 后渲染历史
   $("verTag").textContent = APP_VERSION;
   refreshLangs();
+  setChain(!!state.chain);   // 恢复接龙朗读开关
   (async function boot(){
     var ok = await initDB();
     renderHistory();
