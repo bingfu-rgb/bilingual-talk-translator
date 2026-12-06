@@ -21,6 +21,7 @@
     </div>
     <div style="display:flex;gap:8px;">
       <button class="iconbtn" id="installBtn" style="display:none;">安装</button>
+      <button class="iconbtn" id="chainBtn" title="接龙朗读：连读不打断">接龙</button>
       <button class="iconbtn" id="faceBtn">面对面</button>
       <button class="iconbtn" id="settingsBtn">设置</button>
     </div>
@@ -121,6 +122,17 @@
           <option value="off">关闭</option>
         </select>
       </div>
+
+      <div class="field">
+        <label>接龙朗读（连续对话）</label>
+        <select id="setChain">
+          <option value="off">关闭（新朗读打断上一句）</option>
+          <option value="on">开启（排队连读，不打断）</option>
+        </select>
+        <p class="note">开启后，多条译文会排队依次朗读，适合连续对话；也可点顶栏"接龙"快速切换。</p>
+      </div>
+
+      <p class="note">快捷键（电脑）：Alt+A/B 上/下侧录音 · Alt+S 交换语言 · Alt+F 面对面 · Alt+R 接龙 · Alt+C/V 朗读上/下译文 · Alt+L 聚焦输入 · F1 帮助 · 输入框 Enter 翻译。</p>
 
       <div class="rowflex">
         <button class="btn" id="saveSettings" style="background:var(--a);">保存</button>
